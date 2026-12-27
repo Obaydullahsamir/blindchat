@@ -1,0 +1,185 @@
+const express = require('express');
+const http = require('http');
+const { Server } = require('socket.io');
+const path = require('path');
+
+const app = express();
+app.set('trust proxy', 1);
+const server = http.createServer(app);
+const io = new Server(server);
+
+app.use(express.static(path.join(__dirname, 'public')));
+
+let waitingUser = null;
+const partners = new Map();
+const bannedPatterns = [
+  /\b(sex|nude|nudes|nudity|naked|porn|xxx|nsfw|boobs|dick|pussy|fuck|fucking|bluejob)\b/i,
+  /(send\s*nudes?|nude\s*(pic|pics|photo|video)|chudachudi|chudani|chuda|magi|khanki|bessha)/i,
+  /(নুড|ন্যুড|সেক্স|পর্ন|নগ্ন|অশ্লীল|চুদ|মাদারচোদ|খানকি|রেন্ডি)/i
+];
+
+function containsAdultContent(text) {
+  const normalized = text
+    .toLowerCase()
+    .replace(/[^a-z\u0980-\u09ff\s]/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return (
+    bannedPatterns.some((pattern) => pattern.test(text)) ||
+    bannedPatterns.some((pattern) => pattern.test(normalized))
+  );
+}
+const BAN_DURATION_MS = 30 * 60 * 1000;
+const SPAM_WINDOW_MS = 10 * 1000;
+const MAX_MESSAGES_IN_WINDOW = 6;
+const DUPLICATE_LIMIT = 3;
+
+const bannedIps = new Map();
+const messageHistory = new Map();
+
+function getClientIp(socket) {
+  const forwarded = socket.handshake.headers['x-forwarded-for'];
+  if (typeof forwarded === 'string' && forwarded.trim()) {
+    return forwarded.split(',')[0].trim();
+  }
+  return socket.handshake.address || socket.id;
+}
+
+function getBanRemainingMinutes(ip) {
+  const banUntil = bannedIps.get(ip);
+  if (!banUntil) return 0;
+  const remainingMs = banUntil - Date.now();
+  if (remainingMs <= 0) {
+    bannedIps.delete(ip);
+    return 0;
+  }
+  return Math.ceil(remainingMs / 60000);
+}
+
+function recordAndCheckSpam(ip, cleanMsg) {
+  const now = Date.now();
+  const entry = messageHistory.get(ip) || { timestamps: [], lastMsg: '', dupCount: 0 };
+
+  entry.timestamps = entry.timestamps.filter((t) => now - t <= SPAM_WINDOW_MS);
+  entry.timestamps.push(now);
+
+  if (entry.lastMsg === cleanMsg) {
+    entry.dupCount += 1;
+  } else {
+    entry.lastMsg = cleanMsg;
+    entry.dupCount = 1;
+  }
+
+  messageHistory.set(ip, entry);
+
+  if (entry.timestamps.length > MAX_MESSAGES_IN_WINDOW || entry.dupCount >= DUPLICATE_LIMIT) {
+    bannedIps.set(ip, now + BAN_DURATION_MS);
+    messageHistory.delete(ip);
+    return true;
+  }
+  return false;
+}
+
+setInterval(() => {
+  const now = Date.now();
+
+  for (const [ip, banUntil] of bannedIps.entries()) {
+    if (banUntil <= now) {
+      bannedIps.delete(ip);
+    }
+  }
+
+  for (const [ip, entry] of messageHistory.entries()) {
+    entry.timestamps = entry.timestamps.filter((t) => now - t <= SPAM_WINDOW_MS);
+    if (entry.timestamps.length === 0) {
+      messageHistory.delete(ip);
+    }
+  }
+}, 5 * 60 * 1000).unref();
+io.on('connection', (socket) => {
+const clientIp = getClientIp(socket);
+  const remainingMin = getBanRemainingMinutes(clientIp);
+  if (remainingMin > 0) {
+    socket.emit('status', `স্প্যামের কারণে আপনি আরও ${remainingMin} মিনিট ব্যান আছেন।`);
+    socket.disconnect(true);
+    return;
+  }
+  pairUser(socket);
+
+  socket.on('chat message', (msg) => {
+      const partnerId = partners.get(socket.id);
+      if (!partnerId || typeof msg !== 'string') return;
+
+      const cleanMsg = msg.trim().slice(0, 1000);
+      if (!cleanMsg) return;
+
+      if (containsAdultContent(cleanMsg)) {
+        socket.emit('status', 'অ্যাডাল্ট বা অশ্লীল ভাষা ব্যবহার নিষিদ্ধ।');
+        return;
+      }
+const banMin = getBanRemainingMinutes(clientIp);
+    if (banMin > 0) {
+      socket.emit('status', `স্প্যামের কারণে আপনি আরও ${banMin} মিনিট ব্যান আছেন।`);
+      socket.disconnect(true);
+      return;
+    }
+
+    if (recordAndCheckSpam(clientIp, cleanMsg)) {
+      socket.emit('status', 'স্প্যাম শনাক্ত হয়েছে! আপনি ৩০ মিনিটের জন্য ব্যান হয়েছেন।');
+      disconnectPartner(socket);
+      socket.disconnect(true);
+      return;
+    }
+
+      io.to(partnerId).emit('chat message', cleanMsg);
+    });
+
+  socket.on('next', () => {
+    disconnectPartner(socket);
+    pairUser(socket);
+  });
+socket.on('typing', (isTyping) => {
+    const partnerId = partners.get(socket.id);
+    if (partnerId) {
+      io.to(partnerId).emit('typing', Boolean(isTyping));
+    }
+  });
+
+  socket.on('disconnect', () => {
+    if (waitingUser && waitingUser.id === socket.id) {
+      waitingUser = null;
+    }
+    disconnectPartner(socket);
+  });
+});
+
+function pairUser(socket) {
+  if (waitingUser && waitingUser.id !== socket.id && waitingUser.connected) {
+    const partner = waitingUser;
+    waitingUser = null;
+
+    partners.set(socket.id, partner.id);
+    partners.set(partner.id, socket.id);
+
+    socket.emit('status', 'একজন অপরিচিত মানুষের সাথে যুক্ত হয়েছেন। কথা বলুন!');
+    partner.emit('status', 'একজন অপরিচিত মানুষের সাথে যুক্ত হয়েছেন। কথা বলুন!');
+  } else {
+    waitingUser = socket;
+    socket.emit('status', 'অন্য কাউকে খোঁজা হচ্ছে...');
+  }
+}
+
+function disconnectPartner(socket) {
+  const partnerId = partners.get(socket.id);
+  if (partnerId) {
+    partners.delete(socket.id);
+    partners.delete(partnerId);
+    io.to(partnerId).emit('partner left');
+  }
+}
+
+const PORT = process.env.PORT || 3000;
+server.listen(PORT, () => {
+  console.log(`BlindChat running at http://localhost:${PORT}`);
+});
