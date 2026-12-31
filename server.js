@@ -12,6 +12,8 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 let waitingUser = null;
 const partners = new Map();
+const RECONNECT_GRACE_MS = 12000;
+const pendingDisconnects = new Map();
 
 const bannedPatterns = [
   /\b(sex|nude|nudes|nudity|naked|porn|xxx|nsfw|boobs|dick|pussy|fuck|fucking|bluejob)\b/i,
@@ -186,15 +188,45 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('disconnect', () => {
-    lastNextAt.delete(socket.id);
-    if (waitingUser && waitingUser.id === socket.id) {
-      waitingUser = null;
-    }
-    disconnectPartner(socket);
-  });
+ socket.on('disconnect', () => {
+  lastNextAt.delete(socket.id);
+  if (waitingUser && waitingUser.id === socket.id) {
+    waitingUser = null;
+  }
+
+  const partnerId = partners.get(socket.id);
+  if (!partnerId) return;
+
+  partners.delete(socket.id);
+  partners.delete(partnerId);
+  io.to(partnerId).emit('partner reconnecting', { graceMs: RECONNECT_GRACE_MS });
+
+  const timeout = setTimeout(() => {
+    pendingDisconnects.delete(socket.id);
+    io.to(partnerId).emit('partner left');
+  }, RECONNECT_GRACE_MS);
+
+  pendingDisconnects.set(socket.id, { partnerId, timeout });
+});
+socket.on('resume session', ({ prevSocketId } = {}) => {
+  const entry = pendingDisconnects.get(prevSocketId);
+  if (!entry) {
+    socket.emit('resume failed');
+    return;
+  }
+
+  clearTimeout(entry.timeout);
+  pendingDisconnects.delete(prevSocketId);
+
+  const partnerId = entry.partnerId;
+  partners.set(socket.id, partnerId);
+  partners.set(partnerId, socket.id);
+
+  io.to(partnerId).emit('partner reconnected');
+  socket.emit('resume ok', { socketId: socket.id });
 });
 
+});
 function pairUser(socket) {
   if (waitingUser && waitingUser.id === socket.id) {
     return;
