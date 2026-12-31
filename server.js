@@ -249,11 +249,13 @@ app.get('/admin/bans', (req, res) => {
   res.json({ bans: list });
 });
 
-app.post('/admin/unblock', (req, res) => {
+app.post('/admin/unblock', express.json(), (req, res) => {
   if (!isAdminAuthorized(req)) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
-  const ip = String(req.body && req.body.ip ? req.body.ip : '').trim();
+  const ip = String(
+    (req.body && req.body.ip) || req.query.ip || req.headers['x-unblock-ip'] || ''
+  ).trim();
   if (!ip) {
     return res.status(400).json({ error: 'IP required' });
   }

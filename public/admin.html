@@ -82,20 +82,25 @@
   }
 }
 
-    async function unblockIp(ip) {
-      const res = await fetch('/admin/unblock', {
-        method: 'POST',
-        headers: getHeaders(),
-        body: JSON.stringify({ ip })
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        document.getElementById('status').textContent = data.error || 'Unblock failed';
-        return;
-      }
-      document.getElementById('status').textContent = `${ip} আনব্লক হয়েছে`;
-      loadBans();
-    }
+ async function unblockIp(ip) {
+  const cleanIp = String(ip || '').trim();
+  const statusEl = document.getElementById('status');
+  const res = await fetch('/admin/unblock', {
+    method: 'POST',
+    headers: {
+      ...getHeaders(),
+      'x-unblock-ip': cleanIp
+    },
+    body: JSON.stringify({ ip: cleanIp })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    statusEl.textContent = data.error || 'Unblock failed';
+    return;
+  }
+  statusEl.textContent = `${cleanIp} আনব্লক হয়েছে`;
+  loadBans();
+}
   </script>
 </body>
 </html>
