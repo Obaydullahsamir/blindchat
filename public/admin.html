@@ -48,29 +48,39 @@
     }
 
     async function loadBans() {
-      const statusEl = document.getElementById('status');
-      const bodyEl = document.getElementById('bansBody');
-      statusEl.textContent = 'লোড হচ্ছে...';
-      bodyEl.innerHTML = '';
+  const statusEl = document.getElementById('status');
+  const bodyEl = document.getElementById('bansBody');
+  statusEl.textContent = 'লোড হচ্ছে...';
+  bodyEl.innerHTML = '';
 
-      const res = await fetch('/admin/bans', { headers: getHeaders() });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        statusEl.textContent = data.error || 'Unauthorized';
-        return;
-      }
+  const res = await fetch('/admin/bans', { headers: getHeaders() });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    statusEl.textContent = data.error || 'Unauthorized';
+    return;
+  }
 
-      statusEl.textContent = `মোট ব্লকড IP: ${data.bans.length}`;
-      for (const item of data.bans) {
-        const tr = document.createElement('tr');
-        tr.innerHTML = `
-          <td>${item.ip}</td>
-          <td>${item.remainingMinutes} min</td>
-          <td><button class="danger" onclick="unblockIp('${item.ip}')">Unblock</button></td>
-        `;
-        bodyEl.appendChild(tr);
-      }
-    }
+  statusEl.textContent = `মোট ব্লকড IP: ${data.bans.length}`;
+  for (const item of data.bans) {
+    const tr = document.createElement('tr');
+
+    const tdIp = document.createElement('td');
+    tdIp.textContent = item.ip;
+
+    const tdRem = document.createElement('td');
+    tdRem.textContent = `${item.remainingMinutes} min`;
+
+    const tdAct = document.createElement('td');
+    const btn = document.createElement('button');
+    btn.className = 'danger';
+    btn.textContent = 'Unblock';
+    btn.addEventListener('click', () => unblockIp(item.ip));
+    tdAct.appendChild(btn);
+
+    tr.append(tdIp, tdRem, tdAct);
+    bodyEl.appendChild(tr);
+  }
+}
 
     async function unblockIp(ip) {
       const res = await fetch('/admin/unblock', {
