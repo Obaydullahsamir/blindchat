@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BlindChat Admin</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 720px; margin: 40px auto; padding: 0 16px; background: #111; color: #eee; }
+    .row { display: flex; gap: 8px; margin-bottom: 16px; }
+    input { flex: 1; padding: 10px; border-radius: 6px; border: 1px solid #444; background: #222; color: #fff; }
+    button { padding: 10px 16px; border: none; border-radius: 6px; cursor: pointer; background: #16a34a; color: #fff; font-weight: bold; }
+    button.danger { background: #dc2626; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+    th, td { border-bottom: 1px solid #333; padding: 10px; text-align: left; }
+    #status { margin-top: 10px; color: #facc15; }
+  </style>
+</head>
+<body>
+  <h2>BlindChat Admin Panel</h2>
+  <div class="row">
+    <input id="tokenInput" type="password" placeholder="ADMIN_TOKEN দিন" />
+    <button onclick="loadBans()">Load Bans</button>
+  </div>
+  <div id="status"></div>
+  <table>
+    <thead>
+      <tr>
+        <th>IP</th>
+        <th>Remaining</th>
+        <th>Action</th>
+      </tr>
+    </thead>
+    <tbody id="bansBody"></tbody>
+  </table>
+
+  <script>
+    const tokenInput = document.getElementById('tokenInput');
+    const saved = sessionStorage.getItem('blindchat_admin_token');
+    if (saved) tokenInput.value = saved;
+
+    function getHeaders() {
+      const token = tokenInput.value.trim();
+      sessionStorage.setItem('blindchat_admin_token', token);
+      return {
+        'Content-Type': 'application/json',
+        'x-admin-token': token
+      };
+    }
+
+    async function loadBans() {
+      const statusEl = document.getElementById('status');
+      const bodyEl = document.getElementById('bansBody');
+      statusEl.textContent = 'লোড হচ্ছে...';
+      bodyEl.innerHTML = '';
+
+      const res = await fetch('/admin/bans', { headers: getHeaders() });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        statusEl.textContent = data.error || 'Unauthorized';
+        return;
+      }
+
+      statusEl.textContent = `মোট ব্লকড IP: ${data.bans.length}`;
+      for (const item of data.bans) {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td>${item.ip}</td>
+          <td>${item.remainingMinutes} min</td>
+          <td><button class="danger" onclick="unblockIp('${item.ip}')">Unblock</button></td>
+        `;
+        bodyEl.appendChild(tr);
+      }
+    }
+
+    async function unblockIp(ip) {
+      const res = await fetch('/admin/unblock', {
+        method: 'POST',
+        headers: getHeaders(),
+        body: JSON.stringify({ ip })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        document.getElementById('status').textContent = data.error || 'Unblock failed';
+        return;
+      }
+      document.getElementById('status').textContent = `${ip} আনব্লক হয়েছে`;
+      loadBans();
+    }
+  </script>
+</body>
+</html>

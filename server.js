@@ -39,6 +39,16 @@ const DUPLICATE_LIMIT = 3;
 const NEXT_COOLDOWN_MS = 1500;
 
 const bannedIps = new Map();
+const ADMIN_TOKEN = process.env.ADMIN_TOKEN || '';
+
+function isAdminAuthorized(req) {
+  if (!ADMIN_TOKEN) return false;
+  const authHeader = req.headers.authorization || '';
+  const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const headerToken = String(req.headers['x-admin-token'] || '').trim();
+  const token = bearerToken || headerToken;
+  return token === ADMIN_TOKEN;
+}
 const messageHistory = new Map();
 const lastNextAt = new Map();
 
@@ -218,6 +228,39 @@ function disconnectPartner(socket) {
   }
 }
 
+app.get('/admin/bans', (req, res) => {
+  if (!isAdminAuthorized(req)) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+  const now = Date.now();
+  const list = [];
+  for (const [ip, banUntil] of bannedIps.entries()) {
+    const remainingMs = banUntil - now;
+    if (remainingMs <= 0) {
+      bannedIps.delete(ip);
+      continue;
+    }
+    list.push({
+      ip,
+      remainingMinutes: Math.ceil(remainingMs / 60000),
+      banUntil
+    });
+  }
+  res.json({ bans: list });
+});
+
+app.post('/admin/unblock', (req, res) => {
+  if (!isAdminAuthorized(req)) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+  const ip = String(req.body && req.body.ip ? req.body.ip : '').trim();
+  if (!ip) {
+    return res.status(400).json({ error: 'IP required' });
+  }
+  const existed = bannedIps.delete(ip);
+  messageHistory.delete(ip);
+  res.json({ ok: true, unblocked: existed, ip });
+});
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, () => {
   console.log(`BlindChat running at http://localhost:${PORT}`);
